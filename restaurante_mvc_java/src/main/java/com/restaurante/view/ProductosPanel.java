@@ -6,6 +6,7 @@ import javax.swing.*;
 import javax.swing.table.*;
 import java.awt.*;
 import java.math.BigDecimal;
+import java.util.List;
 
 class ProductosPanel extends JPanel {
 
@@ -14,6 +15,9 @@ class ProductosPanel extends JPanel {
     JTable table = new JTable(model);
     JTextField id = Ui.txt(3), nombre = Ui.txt(12), desc = Ui.txt(20), precio = Ui.txt(7), cat = Ui.txt(10);
     JCheckBox disp = Ui.chk("Disponible");
+    
+    // 1. Instanciamos el loader
+    JProgressBar loader = Ui.loader();
 
     ProductosPanel(RestauranteController c) {
         this.c = c;
@@ -35,24 +39,45 @@ class ProductosPanel extends JPanel {
         f.add(g);
         f.add(n);
         f.add(b);
+        
         add(f, BorderLayout.NORTH);
         add(new JScrollPane(table), BorderLayout.CENTER);
+        
+        // 2. Agregamos el loader al panel en la zona inferior
+        add(loader, BorderLayout.SOUTH);
+        
         g.addActionListener(e -> guardar());
         n.addActionListener(e -> limpiar());
         b.addActionListener(e -> borrar());
         table.getSelectionModel().addListSelectionListener(e -> seleccionar());
+        
         cargar();
     }
 
     void cargar() {
-        try {
-            model.setRowCount(0);
-            for (Producto p : c.productos()) {
-                model.addRow(new Object[]{p.getId(), p.getNombre(), p.getDescripcion(), p.getPrecio(), p.getCategoria(), p.isDisponible()});
+        loader.setVisible(true);
+        SwingWorker<List<Producto>, Void> worker = new SwingWorker<>() {
+            @Override
+            protected List<Producto> doInBackground() throws Exception {
+                return c.productos();
             }
-        } catch (Exception e) {
-            Ui.err(this, e);
-        }
+
+            @Override
+            protected void done() {
+                try {
+                    List<Producto> productos = get();
+                    model.setRowCount(0);
+                    for (Producto p : productos) {
+                        model.addRow(new Object[]{p.getId(), p.getNombre(), p.getDescripcion(), p.getPrecio(), p.getCategoria(), p.isDisponible()});
+                    }
+                } catch (Exception e) {
+                    Ui.err(ProductosPanel.this, new Exception("Error al cargar productos: " + e.getMessage()));
+                } finally {
+                    loader.setVisible(false);
+                }
+            }
+        };
+        worker.execute();
     }
 
     void seleccionar() {
@@ -69,10 +94,40 @@ class ProductosPanel extends JPanel {
 
     void guardar() {
         try {
+            // Extracción de variables en el hilo principal (EDT)
             int i = id.getText().isBlank() ? 0 : Integer.parseInt(id.getText());
-            c.guardarProducto(new Producto(i, nombre.getText(), desc.getText(), new BigDecimal(precio.getText()), cat.getText(), disp.isSelected()));
-            limpiar();
-            cargar();
+            String nom = nombre.getText();
+            String descripcion = desc.getText();
+            BigDecimal pre = new BigDecimal(precio.getText());
+            String categoria = cat.getText();
+            boolean disponible = disp.isSelected();
+            
+            Producto productoAGuardar = new Producto(i, nom, descripcion, pre, categoria, disponible);
+
+            loader.setVisible(true);
+            SwingWorker<Void, Void> worker = new SwingWorker<>() {
+                @Override
+                protected Void doInBackground() throws Exception {
+                    c.guardarProducto(productoAGuardar);
+                    return null;
+                }
+
+                @Override
+                protected void done() {
+                    try {
+                        get();
+                        limpiar();
+                        cargar();
+                    } catch (Exception e) {
+                        Ui.err(ProductosPanel.this, new Exception("Error al guardar: " + e.getMessage()));
+                    } finally {
+                        loader.setVisible(false);
+                    }
+                }
+            };
+            worker.execute();
+        } catch (NumberFormatException ex) {
+            Ui.err(this, new Exception("Verifica que el precio sea un número válido."));
         } catch (Exception e) {
             Ui.err(this, e);
         }
@@ -82,10 +137,29 @@ class ProductosPanel extends JPanel {
         try {
             int i = Ui.id(model, table);
             if (i > 0) {
-                c.borrarProducto(i);
+                loader.setVisible(true);
+                SwingWorker<Void, Void> worker = new SwingWorker<>() {
+                    @Override
+                    protected Void doInBackground() throws Exception {
+                        c.borrarProducto(i);
+                        return null;
+                    }
+
+                    @Override
+                    protected void done() {
+                        try {
+                            get();
+                            limpiar();
+                            cargar();
+                        } catch (Exception e) {
+                            Ui.err(ProductosPanel.this, new Exception("Error al eliminar: " + e.getMessage()));
+                        } finally {
+                            loader.setVisible(false);
+                        }
+                    }
+                };
+                worker.execute();
             }
-            cargar();
-            limpiar();
         } catch (Exception e) {
             Ui.err(this, e);
         }

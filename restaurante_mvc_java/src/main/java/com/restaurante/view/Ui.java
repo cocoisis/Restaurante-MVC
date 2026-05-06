@@ -5,6 +5,9 @@ import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.math.BigDecimal;
 
+/**
+ * @author loone
+ */
 public class Ui {
 
     static JTextField txt(int cols) {
@@ -37,5 +40,19 @@ public class Ui {
 
     static BigDecimal money(String s) {
         return new BigDecimal(s.trim());
+    }
+
+    // --- NUEVO: Utilidad para la concurrencia visual ---
+    static JProgressBar loader() {
+        JProgressBar pb = new JProgressBar();
+        pb.setIndeterminate(true);
+        pb.setVisible(false);
+        
+        // Estilo minimalista
+        UIManager.put("ProgressBar.foreground", Color.decode("#2D8B97"));
+        UIManager.put("ProgressBar.background", Color.WHITE);
+        UIManager.put("ProgressBar.border", BorderFactory.createEmptyBorder());
+        
+        return pb;
     }
 }

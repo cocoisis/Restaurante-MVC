@@ -9,9 +9,18 @@ import java.math.BigDecimal;
 public class PedidoDAO {
 
     public int crearPedido(int mesaId, int meseroId, Integer clienteId, List<DetallePedido> detalles) throws SQLException {
+        
+        // --- 1. PROCESAMIENTO PARALELO EN MEMORIA ---
+        BigDecimal totalCalculado = detalles.parallelStream()
+            .map(det -> det.getPrecioUnitario().multiply(BigDecimal.valueOf(det.getCantidad())))
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        // --- 2. TRANSACCIÓN A BASE DE DATOS ---
         Connection c = DatabaseConnection.getConnection();
         try {
             c.setAutoCommit(false);
+            
+            // Insertar el pedido maestro
             PreparedStatement p = c.prepareStatement("INSERT INTO pedidos(mesa_id,mesero_id,cliente_id,estado,total) VALUES(?,?,?,'pendiente',0) RETURNING id");
             p.setInt(1, mesaId);
             p.setInt(2, meseroId);
@@ -23,26 +32,32 @@ public class PedidoDAO {
             ResultSet rs = p.executeQuery();
             rs.next();
             int pedidoId = rs.getInt(1);
-            BigDecimal total = BigDecimal.ZERO;
+            
+            // Inserción en lote (Batch) secuencial (Requisito de JDBC)
             PreparedStatement d = c.prepareStatement("INSERT INTO detalle_pedido(pedido_id,producto_id,cantidad,precio_unitario) VALUES(?,?,?,?)");
             for (DetallePedido det : detalles) {
                 d.setInt(1, pedidoId);
                 d.setInt(2, det.getProductoId());
                 d.setInt(3, det.getCantidad());
                 d.setBigDecimal(4, det.getPrecioUnitario());
-                d.addBatch();
-                total = total.add(det.getPrecioUnitario().multiply(BigDecimal.valueOf(det.getCantidad())));
+                d.addBatch(); 
             }
             d.executeBatch();
+            
+            // Actualizar el total que ya calculamos en paralelo previamente
             PreparedStatement u = c.prepareStatement("UPDATE pedidos SET total=? WHERE id=?");
-            u.setBigDecimal(1, total);
+            u.setBigDecimal(1, totalCalculado);
             u.setInt(2, pedidoId);
             u.executeUpdate();
+            
+            // Marcar mesa
             PreparedStatement m = c.prepareStatement("UPDATE mesas SET estado='ocupada' WHERE id=?");
             m.setInt(1, mesaId);
             m.executeUpdate();
+            
             c.commit();
             return pedidoId;
+            
         } catch (SQLException e) {
             c.rollback();
             throw e;

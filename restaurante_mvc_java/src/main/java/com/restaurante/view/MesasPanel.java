@@ -5,6 +5,7 @@ import com.restaurante.model.Mesa;
 import javax.swing.*;
 import javax.swing.table.*;
 import java.awt.*;
+import java.util.List;
 
 class MesasPanel extends JPanel {
 
@@ -13,6 +14,9 @@ class MesasPanel extends JPanel {
     JTable table = new JTable(model);
     JTextField id = Ui.txt(3), num = Ui.txt(5), cap = Ui.txt(5), ubi = Ui.txt(10);
     JComboBox<String> estado = new JComboBox<>(new String[]{"libre", "ocupada", "reservada"});
+    
+    // 1. Instanciamos el loader
+    JProgressBar loader = Ui.loader();
 
     MesasPanel(RestauranteController c) {
         this.c = c;
@@ -33,24 +37,45 @@ class MesasPanel extends JPanel {
         f.add(g);
         f.add(n);
         f.add(b);
+        
         add(f, BorderLayout.NORTH);
         add(new JScrollPane(table), BorderLayout.CENTER);
+        
+        // 2. Agregamos el loader al panel
+        add(loader, BorderLayout.SOUTH);
+
         g.addActionListener(e -> guardar());
         n.addActionListener(e -> limpiar());
         b.addActionListener(e -> borrar());
         table.getSelectionModel().addListSelectionListener(e -> seleccionar());
+        
         cargar();
     }
 
     void cargar() {
-        try {
-            model.setRowCount(0);
-            for (Mesa m : c.mesas()) {
-                model.addRow(new Object[]{m.getId(), m.getNumero(), m.getCapacidad(), m.getEstado(), m.getUbicacion()});
+        loader.setVisible(true);
+        SwingWorker<List<Mesa>, Void> worker = new SwingWorker<>() {
+            @Override
+            protected List<Mesa> doInBackground() throws Exception {
+                return c.mesas();
             }
-        } catch (Exception e) {
-            Ui.err(this, e);
-        }
+
+            @Override
+            protected void done() {
+                try {
+                    List<Mesa> mesas = get();
+                    model.setRowCount(0);
+                    for (Mesa m : mesas) {
+                        model.addRow(new Object[]{m.getId(), m.getNumero(), m.getCapacidad(), m.getEstado(), m.getUbicacion()});
+                    }
+                } catch (Exception e) {
+                    Ui.err(MesasPanel.this, new Exception("Error al cargar mesas: " + e.getMessage()));
+                } finally {
+                    loader.setVisible(false);
+                }
+            }
+        };
+        worker.execute();
     }
 
     void seleccionar() {
@@ -66,10 +91,39 @@ class MesasPanel extends JPanel {
 
     void guardar() {
         try {
+            // Extracción de datos en el EDT principal
             int i = id.getText().isBlank() ? 0 : Integer.parseInt(id.getText());
-            c.guardarMesa(new Mesa(i, Integer.parseInt(num.getText()), Integer.parseInt(cap.getText()), estado.getSelectedItem().toString(), ubi.getText()));
-            limpiar();
-            cargar();
+            int numero = Integer.parseInt(num.getText());
+            int capacidad = Integer.parseInt(cap.getText());
+            String estadoStr = estado.getSelectedItem().toString();
+            String ubicacion = ubi.getText();
+            
+            Mesa mesaAGuardar = new Mesa(i, numero, capacidad, estadoStr, ubicacion);
+
+            loader.setVisible(true);
+            SwingWorker<Void, Void> worker = new SwingWorker<>() {
+                @Override
+                protected Void doInBackground() throws Exception {
+                    c.guardarMesa(mesaAGuardar);
+                    return null;
+                }
+
+                @Override
+                protected void done() {
+                    try {
+                        get();
+                        limpiar();
+                        cargar();
+                    } catch (Exception e) {
+                        Ui.err(MesasPanel.this, new Exception("Error al guardar: " + e.getMessage()));
+                    } finally {
+                        loader.setVisible(false);
+                    }
+                }
+            };
+            worker.execute();
+        } catch (NumberFormatException ex) {
+            Ui.err(this, new Exception("Verifica que los campos de número y capacidad sean numéricos."));
         } catch (Exception e) {
             Ui.err(this, e);
         }
@@ -79,10 +133,29 @@ class MesasPanel extends JPanel {
         try {
             int i = Ui.id(model, table);
             if (i > 0) {
-                c.borrarMesa(i);
+                loader.setVisible(true);
+                SwingWorker<Void, Void> worker = new SwingWorker<>() {
+                    @Override
+                    protected Void doInBackground() throws Exception {
+                        c.borrarMesa(i);
+                        return null;
+                    }
+
+                    @Override
+                    protected void done() {
+                        try {
+                            get();
+                            limpiar();
+                            cargar();
+                        } catch (Exception e) {
+                            Ui.err(MesasPanel.this, new Exception("Error al eliminar: " + e.getMessage()));
+                        } finally {
+                            loader.setVisible(false);
+                        }
+                    }
+                };
+                worker.execute();
             }
-            cargar();
-            limpiar();
         } catch (Exception e) {
             Ui.err(this, e);
         }

@@ -5,6 +5,7 @@ import com.restaurante.model.Cliente;
 import javax.swing.*;
 import javax.swing.table.*;
 import java.awt.*;
+import java.util.List;
 
 class ClientesPanel extends JPanel {
 
@@ -12,6 +13,9 @@ class ClientesPanel extends JPanel {
     DefaultTableModel model = new DefaultTableModel(new String[]{"ID", "Nombre", "Teléfono", "Email"}, 0);
     JTable table = new JTable(model);
     JTextField id = Ui.txt(3), nombre = Ui.txt(18), tel = Ui.txt(10), email = Ui.txt(16);
+    
+    // Instanciamos el loader para el feedback visual
+    JProgressBar loader = Ui.loader();
 
     ClientesPanel(RestauranteController c) {
         this.c = c;
@@ -30,24 +34,46 @@ class ClientesPanel extends JPanel {
         f.add(g);
         f.add(n);
         f.add(b);
+        
         add(f, BorderLayout.NORTH);
         add(new JScrollPane(table), BorderLayout.CENTER);
+        
+        // Agregamos el loader en la parte inferior de la vista
+        add(loader, BorderLayout.SOUTH);
+
         g.addActionListener(e -> guardar());
         n.addActionListener(e -> limpiar());
         b.addActionListener(e -> borrar());
         table.getSelectionModel().addListSelectionListener(e -> seleccionar());
+        
         cargar();
     }
 
     void cargar() {
-        try {
-            model.setRowCount(0);
-            for (Cliente x : c.clientes()) {
-                model.addRow(new Object[]{x.getId(), x.getNombre(), x.getTelefono(), x.getEmail()});
+        loader.setVisible(true);
+        SwingWorker<List<Cliente>, Void> worker = new SwingWorker<>() {
+            @Override
+            protected List<Cliente> doInBackground() throws Exception {
+                // Tarea paralela: Consulta pesada a la base de datos
+                return c.clientes();
             }
-        } catch (Exception e) {
-            Ui.err(this, e);
-        }
+
+            @Override
+            protected void done() {
+                try {
+                    List<Cliente> clientes = get(); // Obtiene el resultado o lanza la excepción
+                    model.setRowCount(0);
+                    for (Cliente x : clientes) {
+                        model.addRow(new Object[]{x.getId(), x.getNombre(), x.getTelefono(), x.getEmail()});
+                    }
+                } catch (Exception e) {
+                    Ui.err(ClientesPanel.this, new Exception("Error al cargar clientes: " + e.getMessage()));
+                } finally {
+                    loader.setVisible(false);
+                }
+            }
+        };
+        worker.execute();
     }
 
     void seleccionar() {
@@ -62,10 +88,34 @@ class ClientesPanel extends JPanel {
 
     void guardar() {
         try {
+            // 1. Leemos los datos de la UI en el hilo principal
             int i = id.getText().isBlank() ? 0 : Integer.parseInt(id.getText());
-            c.guardarCliente(new Cliente(i, nombre.getText(), tel.getText(), email.getText()));
-            limpiar();
-            cargar();
+            Cliente clienteAGuardar = new Cliente(i, nombre.getText(), tel.getText(), email.getText());
+            
+            loader.setVisible(true);
+            
+            // 2. Lanzamos el hilo secundario para guardar
+            SwingWorker<Void, Void> worker = new SwingWorker<>() {
+                @Override
+                protected Void doInBackground() throws Exception {
+                    c.guardarCliente(clienteAGuardar);
+                    return null;
+                }
+
+                @Override
+                protected void done() {
+                    try {
+                        get(); // Verifica si hubo errores durante el guardado
+                        limpiar();
+                        cargar(); // Llama a cargar, que a su vez maneja su propio hilo y loader
+                    } catch (Exception e) {
+                        Ui.err(ClientesPanel.this, new Exception("Error al guardar: " + e.getMessage()));
+                    } finally {
+                        loader.setVisible(false);
+                    }
+                }
+            };
+            worker.execute();
         } catch (Exception e) {
             Ui.err(this, e);
         }
@@ -73,12 +123,34 @@ class ClientesPanel extends JPanel {
 
     void borrar() {
         try {
+            // 1. Leemos la fila seleccionada en el hilo principal
             int i = Ui.id(model, table);
             if (i > 0) {
-                c.borrarCliente(i);
+                loader.setVisible(true);
+                
+                // 2. Lanzamos el hilo secundario para borrar
+                SwingWorker<Void, Void> worker = new SwingWorker<>() {
+                    @Override
+                    protected Void doInBackground() throws Exception {
+                        c.borrarCliente(i);
+                        return null;
+                    }
+
+                    @Override
+                    protected void done() {
+                        try {
+                            get(); // Verifica si hubo errores
+                            limpiar();
+                            cargar();
+                        } catch (Exception e) {
+                            Ui.err(ClientesPanel.this, new Exception("Error al eliminar: " + e.getMessage()));
+                        } finally {
+                            loader.setVisible(false);
+                        }
+                    }
+                };
+                worker.execute();
             }
-            cargar();
-            limpiar();
         } catch (Exception e) {
             Ui.err(this, e);
         }
